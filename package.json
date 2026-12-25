@@ -1,0 +1,13 @@
+{
+	"name": "mermaid-sans",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"build": "python build.py",
+		"check": "cf deploy site --dry-run",
+		"deploy": "cf deploy site"
+	},
+	"devDependencies": {
+		"cf": "^1.4.0"
+	}
+}

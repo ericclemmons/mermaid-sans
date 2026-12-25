@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mermaid Sans: a font that draws diagrams</title>
+<meta name="description" content="Type a Mermaid flowchart or sequence diagram, and the font draws it. One font file, no renderer.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M0 0h32v32H0z' fill='%230b5563'/%3E%3Cpath d='M0 10a8 8 0 0 0 16 0 8 8 0 0 0 16 0M-8 20a8 8 0 0 0 16 0 8 8 0 0 0 16 0 8 8 0 0 0 16 0' fill='none' stroke='%23bfe5df' stroke-width='2.5'/%3E%3C/svg%3E">
+<style>
+/* The page around the drawing is in Geist, which Mermaid Sans takes its letters from. */
+@font-face { font-family: "Geist"; src: url(Geist.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: "Mermaid Sans"; src: url(MermaidSans.woff2) format("woff2"); font-display: swap; }
+
+:root {
+  --water: #dfeceb; --paper: #f9fcfb; --ink: #0a2a32; --soft: #45636a; --line: #b3cbca;
+  --deep: #0b5563; --on-deep: #f1faf8; --coral: #b93822; --scale: #cfe1e0;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --edge: max(1.25rem, calc((100vw - 76rem) / 2));
+}
+@media (prefers-color-scheme: dark) {
+  :root { --water: #06181d; --paper: #0b242b; --ink: #e0f0ee; --soft: #9ab8ba; --line: #24474f; --deep: #8fd6cb; --on-deep: #06181d; --coral: #ff8d76; --scale: #0c2a32; }
+}
+* { box-sizing: border-box; margin: 0; }
+html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body { background: var(--water); color: var(--ink); font: 1.0625rem/1.6 "Geist", system-ui, sans-serif; font-synthesis: none; }
+a { color: inherit; text-underline-offset: .2em; text-decoration-thickness: 1px; }
+a:hover { color: var(--coral); }
+:focus-visible { outline: 3px solid var(--coral); outline-offset: 2px; }
+code, textarea, .code { font-family: var(--mono); font-size: .8125rem; }
+p code, li code, td code { font-size: .86em; }
+h1, h2, h3, strong, th { font-weight: 400; }
+
+header, main > section, footer { padding-inline: var(--edge); }
+header { display: flex; align-items: baseline; gap: 1.5rem; padding-block: 1.25rem; }
+header span { margin-right: auto; font-size: 1.125rem; }
+
+.hero { padding-block: clamp(1rem, 3vw, 2.25rem) clamp(2rem, 4vw, 3.5rem); }
+.hero h1 { font-size: clamp(2.5rem, 5.4vw, 4.75rem); line-height: 1.02; letter-spacing: -.045em; }
+@media (min-width: 64rem) { .hero h1 br { display: none; } }
+.hero > p { max-width: 47rem; margin: 1rem 0 1.25rem; color: var(--soft); font-size: 1.1875rem; line-height: 1.5; }
+
+.bar { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: .5rem 1.5rem; }
+[role=tablist] { display: flex; flex-wrap: wrap; gap: 0 .25rem; }
+[role=tab] { font: inherit; font-size: .9375rem; color: var(--soft); background: none; border: 0; border-radius: .5rem .5rem 0 0; padding: .625rem .875rem; min-height: 2.75rem; cursor: pointer; }
+[role=tab]:hover { color: var(--ink); }
+[role=tab][aria-selected=true] { background: var(--paper); color: var(--ink); }
+[role=switch] { display: flex; align-items: center; gap: .625rem; font: inherit; font-size: .9375rem; color: var(--ink); background: none; border: 0; padding: .5rem 0; min-height: 2.75rem; cursor: pointer; }
+[role=switch] i { width: 2.75rem; height: 1.5rem; border-radius: 1rem; background: var(--soft); padding: .1875rem; transition: background .15s; }
+[role=switch] i::after { content: ""; display: block; width: 1.125rem; height: 1.125rem; border-radius: 50%; background: var(--paper); transition: transform .15s; }
+[role=switch][aria-checked=true] i { background: var(--deep); }
+[role=switch][aria-checked=true] i::after { transform: translateX(1.25rem); }
+
+.stage { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 8fr); background: var(--paper); border-radius: 0 .75rem .75rem .75rem; min-height: 28rem; }
+.stage > * { min-width: 0; }
+.source { display: flex; flex-direction: column; border-right: 1px solid var(--line); }
+.stage h2 { font-size: .875rem; color: var(--soft); padding: .875rem 1.125rem 0; }
+textarea { flex: 1; width: 100%; min-height: 12rem; resize: none; border: 0; border-radius: .75rem; background: none; color: var(--ink); padding: .625rem 1.125rem 1.125rem; line-height: 1.65; white-space: pre; overflow: auto; tab-size: 2; }
+textarea:focus-visible { outline-offset: -3px; }
+.view { display: flex; flex-direction: column; }
+.scroll { flex: 1; overflow: auto; padding: 1rem 1.125rem 1.25rem; display: flex; }
+/* The drawing. One element with text in it, on one line. */
+.drawing { font-family: "Mermaid Sans"; white-space: nowrap; line-height: 1.5; margin: auto; flex: none; box-sizing: content-box; padding-inline: 2px; overflow: clip; } /* clip: Safari would scroll to where the text ends without its font */
+.off .drawing { font: .9375rem/1.7 system-ui, sans-serif; white-space: normal; padding: 0 !important; width: auto !important; height: auto !important; margin: 0; flex: 1; max-width: 40rem; overflow-wrap: anywhere; }
+.note { color: var(--soft); font-size: .9375rem; margin-top: .75rem; }
+
+/* Scales, where the water ends */
+.scales { height: 3rem; background: radial-gradient(circle at 50% 0, var(--scale) 0 1.36rem, var(--line) 1.38rem 1.46rem, transparent 1.5rem) 0 1.5rem / 3rem 1.5rem repeat-x, radial-gradient(circle at 50% 0, var(--scale) 0 1.36rem, var(--line) 1.38rem 1.46rem, transparent 1.5rem) 1.5rem 0 / 3rem 1.5rem repeat-x, linear-gradient(var(--water) 50%, var(--paper) 50%); }
+
+.below { background: var(--paper); padding-block: clamp(2.5rem, 6vw, 4.5rem); }
+.below + .below { padding-top: 0; }
+.below > h2 { font-size: clamp(1.75rem, 3.2vw, 2.5rem); line-height: 1.1; letter-spacing: -.03em; margin-bottom: 1.25rem; }
+.below p, .below li { max-width: 42rem; }
+.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2rem 4rem; align-items: start; }
+.below h3 { font-size: 1.1875rem; margin-bottom: .5rem; }
+.below ul { padding-left: 1.125rem; }
+.below li + li, .below p + p { margin-top: .5rem; }
+.below p + ul { margin-top: .75rem; }
+.below li::marker { color: var(--coral); }
+.button { display: inline-block; background: var(--deep); color: var(--on-deep); text-decoration: none; padding: .75rem 1.25rem; border-radius: .5rem; margin-bottom: 1.25rem; }
+.button:hover { color: var(--on-deep); background: var(--ink); }
+@media (prefers-color-scheme: dark) { .button:hover { color: var(--on-deep); } }
+.code { position: relative; background: var(--water); border-radius: .625rem; line-height: 1.65; }
+.code pre { font: inherit; overflow-x: auto; padding: 1rem 1.125rem; }
+.copy { position: absolute; top: .375rem; right: .375rem; font: .8125rem "Geist", system-ui, sans-serif; min-height: 2.25rem; padding: 0 .75rem; border: 1px solid var(--line); border-radius: .375rem; background: var(--paper); color: var(--ink); cursor: pointer; }
+.copy:hover { border-color: var(--ink); }
+.table { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; vertical-align: top; padding: .75rem 1.5rem .75rem 0; border-top: 1px solid var(--line); }
+thead td { border-top: 0; }
+thead th { border-top: 0; font-size: 1.1875rem; }
+tbody th { color: var(--soft); width: 24%; }
+td { width: 38%; }
+
+footer { background: #0b5563; color: #f1faf8; padding-block: 2rem 2.5rem; font-size: .9375rem; }
+footer p { max-width: 46rem; }
+footer p + p { margin-top: .5rem; }
+footer a:hover { color: inherit; text-decoration-thickness: 2px; }
+
+@media (max-width: 52rem) {
+  .stage { grid-template-columns: minmax(0, 1fr); min-height: 0; border-radius: .75rem; }
+  .source { border-right: 0; border-bottom: 1px solid var(--line); }
+  .view { min-height: 20rem; }
+  textarea { height: 15rem; flex: none; }
+  .two { grid-template-columns: minmax(0, 1fr); }
+  [role=tablist] { flex-wrap: nowrap; overflow-x: auto; margin-inline: -1.25rem; padding-inline: 1.25rem; max-width: 100vw; scrollbar-width: none; }
+  [role=tab] { flex: none; border-radius: .5rem; }
+  .bar { padding-bottom: .5rem; }
+  header { gap: 1rem; }
+  th, td { padding-right: .875rem; }
+  thead th { font-size: 1.0625rem; }
+}
+</style>
+</head>
+<body>
+<header>
+  <span>Mermaid Sans</span>
+  <a href="#use">Use it</a>
+  <a href="#limits">Limits</a>
+  <a href="https://github.com/ericclemmons/mermaid-sans">GitHub</a>
+</header>
+
+<main>
+<section class="hero">
+  <h1>Type Mermaid. <br>The font draws it.</h1>
+  <p>Mermaid Sans is one font file that reads flowcharts and sequence diagrams and lays them out by itself. There’s no renderer and no SVG. The drawing below is text.</p>
+
+  <div class="bar">
+    <div role="tablist" aria-label="Examples"></div>
+    <button role="switch" aria-checked="true" id="switch"><i aria-hidden="true"></i><span>Font <span id="state">on</span></span></button>
+  </div>
+  <div class="stage" id="stage" role="tabpanel" aria-label="Example">
+    <div class="source">
+      <h2 id="l1">Mermaid text (edit it)</h2>
+      <textarea id="source" aria-labelledby="l1" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>
+    </div>
+    <div class="view">
+      <h2 id="l2">The same text in Mermaid Sans</h2>
+      <div class="scroll" tabindex="0" role="region" aria-labelledby="l2"><div class="drawing" id="drawing"></div></div>
+    </div>
+  </div>
+  <p class="note">Select the drawing and copy it: you get the source. The script on this page only copies what you type to the right and picks a size that fits.</p>
+</section>
+<div class="scales" aria-hidden="true"></div>
+
+<section class="below" id="use">
+  <h2>Use it</h2>
+  <div class="two">
+    <div>
+      <a class="button" href="MermaidSans.woff2" download>Download MermaidSans.woff2</a>
+      <p>Put it next to your page, set the font on one element, and write the diagram in there.</p>
+      <ul>
+        <li>Keep the whole diagram in one element, without tags inside. <code>white-space: nowrap</code> joins its lines.</li>
+        <li>Leave out indents and blank lines, or Safari stops at the first one.</li>
+        <li>Reserve the height. A page doesn’t know how far down a font draws.</li>
+        <li>Write a line break in a label as <code>&amp;lt;br/&amp;gt;</code>, so that it stays text.</li>
+      </ul>
+    </div>
+    <div class="code">
+      <button class="copy" type="button">Copy</button>
+<pre tabindex="0" aria-label="Code to use the font"><code id="snippet">&lt;style&gt;
+@font-face {
+  font-family: "Mermaid Sans";
+  src: url(MermaidSans.woff2) format("woff2");
+}
+.diagram {
+  font: 16px/1.5 "Mermaid Sans";
+  white-space: nowrap;
+  min-height: 18em;
+}
+&lt;/style&gt;
+
+&lt;div class="diagram"&gt;
+flowchart TD
+A[Write text] --&gt; B{Font loaded?}
+B --&gt;|yes| C([Diagram])
+B --&gt;|no| D[Still readable]
+&lt;/div&gt;</code></pre>
+    </div>
+  </div>
+</section>
+
+<section class="below" id="limits">
+  <h2>What it reads, and where it stops</h2>
+  <div class="two">
+    <div>
+      <h3>Flowcharts</h3>
+      <ul>
+        <li>Up to 24 boxes, 12 ranks deep and 7 across.</li>
+        <li>Nine shapes, solid, dotted and thick arrows, labels on arrows, lists with <code>&amp;</code>.</li>
+        <li>Subgraphs are colours with a key below, not frames around their boxes.</li>
+        <li>A <code>fill</code> from <code>style</code> or <code>classDef</code> becomes the nearest of eight colours or grey. Other styles are ignored.</li>
+        <li><code>BT</code> is drawn like <code>TD</code>, and <code>RL</code> like <code>LR</code>.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Sequence diagrams</h3>
+      <ul>
+        <li>Up to 10 participants and 51 messages.</li>
+        <li>Notes, actors, numbers, and <code>loop</code>, <code>alt</code>, <code>opt</code>, <code>par</code>, <code>critical</code>, <code>break</code> and <code>rect</code>, up to four inside each other.</li>
+        <li>Activation bars and boxes around participants aren’t drawn.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Both</h3>
+      <ul>
+        <li>Latin letters only. An emoji, or a letter from another script, comes from another font and cuts the diagram in two.</li>
+        <li>Very large diagrams can reach the limit on work that browsers set for one line of text. Then the drawing is left unfinished.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>How a font does that</h3>
+      <p>A font can hold rules that swap letters for other glyphs. This one has a few thousand passes of them. They tag each letter, number the names, work out ranks and widths in invisible glyphs, and turn those into boxes, arrows and moves of the pen. <a href="https://github.com/ericclemmons/mermaid-sans/blob/main/NOTES.md">The notes</a> explain it.</p>
+    </div>
+  </div>
+</section>
+
+<section class="below">
+  <h2>Next to Pele</h2>
+  <p style="margin-bottom:1.25rem"><a href="https://github.com/kepano/pele">Pele</a> is a small Mermaid renderer, and the reason this font exists. If you can run JavaScript, you probably want Pele.</p>
+  <div class="table" tabindex="0" role="region" aria-label="Comparison with Pele">
+  <table>
+    <thead><tr><td></td><th scope="col">Mermaid Sans</th><th scope="col">Pele</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Diagram types</th><td>Flowcharts and sequence diagrams</td><td>Every type built into Mermaid 12.1</td></tr>
+      <tr><th scope="row">What it is</th><td>A font file</td><td>A JavaScript library</td></tr>
+      <tr><th scope="row">What you get</th><td>Text you can select, copy and search</td><td>SVG</td></tr>
+      <tr><th scope="row">Theme</th><td>The colour of your text, with grey or tinted boxes</td><td>CSS variables for colours and fonts</td></tr>
+      <tr><th scope="row">Layout</th><td>Fixed limits, listed above</td><td>Adapts to the width of its container</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+</main>
+
+<footer>
+  <p>The font is under the <a href="OFL.txt">SIL Open Font License</a> and its letters are <a href="https://github.com/vercel/geist-font">Geist</a>. The code is MIT.</p>
+  <p>Not affiliated with or endorsed by <a href="https://mermaid.js.org">Mermaid</a>, Pele or Vercel.</p>
+</footer>
+
+<script>
+const examples = {
+  'Release': `flowchart TD
+A[Pull request] --> B{Tests pass?}
+B -->|yes| C[Preview]:::go
+B -->|no| D[Fix it]:::stop
+C --> E([Ship it]):::go
+D -->|push again| A
+classDef go fill:#d3f9d8
+classDef stop fill:#ffe3e3`,
+  'Signing in': `sequenceDiagram
+autonumber
+actor U as You
+participant S as Shop
+participant L as Login
+U->>S: Open /account
+S-->>U: Go to the login page
+U->>L: Name and password
+alt they match
+L-->>U: A code
+U->>S: The code
+S-->>U: Your account
+else they don't
+L--xU: Try again
+end`,
+  'Subgraphs': `flowchart LR
+V[Visitor] --> C{In cache?}
+subgraph Edge
+C -->|yes| R([Response])
+C -->|no| W[Worker]
+end
+subgraph Storage
+W --> D[(Database)]
+W --> F[(Files)]
+end`,
+  'A queue': `sequenceDiagram
+participant P as Producer
+participant Q as Queue
+participant C as Consumer
+P-)Q: order 17
+loop up to three times
+Q->>C: a batch of ten
+C--xQ: throws
+end
+Q->>C: once more
+C-->>Q: done
+Note over P,C: Nothing gets lost`,
+  'Arrows and shapes': `flowchart TD
+A[Box] --> B(Round) & C{Choice}
+B -.->|dotted| D[(Database)]
+C ==>|thick| E((Circle))
+C --- F{{Hexagon}}
+D & E --> G([Pill])
+F <--> G`,
+};
+
+const $ = id => document.getElementById(id), source = $('source'), drawing = $('drawing'), stage = $('stage');
+const box = drawing.parentElement, tabs = document.querySelector('[role=tablist]'), family = '"Mermaid Sans"';
+const pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+
+// Safari ends a line of text at white space that's collapsed, so there may not be any
+const clean = text => text.trim().replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n');
+
+// How big is the drawing, in ems? The font doesn't tell the page how far down it draws. So draw it small, where nobody sees it, and look for ink.
+const EM = 8, ABOVE = 4;
+function measure(text) {
+  const set = () => { pen.font = `${EM}px ${family}`; pen.textRendering = 'optimizeLegibility'; };  // or else Chrome draws it word by word
+  text = text.replace(/\n/g, ' ');
+  set();
+  const m = pen.measureText(text), wide = m.width / EM, { canvas } = pen;
+  canvas.width = Math.min(1600, Math.ceil(m.width) + 1); canvas.height = 130 * EM;
+  set();
+  pen.fillText(text, 0, ABOVE * EM);
+  const { data, width, height } = pen.getImageData(0, 0, canvas.width, canvas.height), inked = [];
+  for (let y = 0; y < height; y++) if (data.subarray(y * width * 4, (y + 1) * width * 4).some((v, i) => i % 4 === 3 && v)) inked.push(y);
+  return { up: ABOVE - (inked[0] ?? 0) / EM + .2, down: ((inked.at(-1) ?? 0) + 1) / EM - ABOVE, wide,
+           base: (1.5 + (m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / EM) / 2 };
+}
+
+function draw() {
+  const text = clean(source.value);
+  if (drawing.textContent !== text) drawing.textContent = text;
+  const { up, down, wide, base } = measure(text), pad = parseFloat(getComputedStyle(box).paddingLeft) * 2;
+  const size = Math.max(10, Math.min(17, (box.clientWidth - pad) / (wide + .4), Math.max(13.5, 480 / (up + down))));
+  drawing.style.fontSize = size + 'px';
+  drawing.style.width = Math.ceil(wide * size) + 'px';
+  drawing.style.paddingTop = Math.max(0, up - base) * size + 'px';
+  drawing.style.height = (base + Math.max(down, 0) + .2) * size + 'px';
+}
+
+function show(tab, focus) {
+  for (const t of tabs.children) { const on = t === tab; t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1; }
+  if (focus) tab.focus();
+  stage.setAttribute('aria-labelledby', tab.id);
+  source.value = examples[tab.textContent];
+  source.scrollTop = 0;
+  draw();
+}
+Object.keys(examples).forEach((name, i) => {
+  const tab = document.createElement('button');
+  Object.assign(tab, { type: 'button', id: `tab${i}`, textContent: name });
+  tab.setAttribute('role', 'tab'); tab.setAttribute('aria-controls', 'stage');
+  tab.onclick = () => show(tab);
+  tabs.append(tab);
+});
+tabs.onkeydown = e => {
+  const all = [...tabs.children], at = all.indexOf(document.activeElement);
+  const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: -1 }[e.key];
+  if (to !== undefined) { e.preventDefault(); show(all.at(to % all.length), true); }
+};
+$('switch').onclick = () => {
+  const on = stage.classList.toggle('off') === false;
+  $('switch').setAttribute('aria-checked', on);
+  $('state').textContent = on ? 'on' : 'off';
+  $('l2').textContent = on ? 'The same text in Mermaid Sans' : 'The same text in your system’s font';
+};
+source.oninput = draw;
+document.querySelector('.copy').onclick = async e => {
+  await navigator.clipboard.writeText($('snippet').textContent);
+  e.target.textContent = 'Copied'; setTimeout(() => e.target.textContent = 'Copy', 1500);
+};
+show(tabs.firstChild);
+document.fonts.load(`16px ${family}`, 'A').then(draw);
+new ResizeObserver(() => requestAnimationFrame(draw)).observe(box);
+</script>
+</body>
+</html>
