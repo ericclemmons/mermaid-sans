@@ -29,6 +29,7 @@ Shapers limit how much work a line of text may cause, so each pass is written to
 as it can. compiler.py says what costs what, and tools/cost.py measures it.
 """
 
+import colorsys
 import math
 import re
 import string
@@ -47,6 +48,7 @@ SHIFT = 5       # how far a whole rank can move sideways, in half places
 FAR = ACROSS - 1 + SHIFT  # so this is as far from the middle as a node can get, in half places
 PLACES = 2 * FAR + 1
 GROUPS, NESTED = 8, 4   # subgraphs, and how deep they can be inside each other
+CLASSES = 8     # classDefs with a fill
 EARLY = 10      # words in them that aren't names of nodes, or not yet
 
 IDCHARS = string.ascii_letters + string.digits + "_"
@@ -96,6 +98,8 @@ JOIN = 90               # how far the pieces of an arrow overlap
 
 # Half see-through greys, so the same font works on a light and on a dark page, and nothing goes wrong
 # where an engine paints the glyphs of a line in another order than they're written.
+COLOURS = "#3b82f6 #f6821f #16a34a #8b5cf6 #ec4899 #0ea5b7 #ca9a04 #e5484d".split()
+BLUE, ORANGE, GREEN, VIOLET, PINK, TEAL, YELLOW, RED = range(1, 9)  # and 0 is grey
 PALETTES = {
     "grey": dict(fill="#8080881c", edge="#80808ad0"),
     "orange": dict(fill="#f6821f1f", edge="#f6821fe6"),
@@ -103,7 +107,7 @@ PALETTES = {
     "violet": dict(fill="#8b5cf61f", edge="#8b5cf6d9"),
 }
 for palette in PALETTES.values():  # and one for each subgraph
-    for i, colour in enumerate("#3b82f6 #f6821f #16a34a #8b5cf6 #ec4899 #0ea5b7 #ca9a04 #e5484d".split()):
+    for i, colour in enumerate(COLOURS):
         palette |= {f"fill{i + 1}": colour + "26", f"edge{i + 1}": colour + "e0"}
 
 REACH = 64000           # as far as one glyph can carry the pen
@@ -119,17 +123,38 @@ def near(values):
     return sorted(values, key=lambda v: (abs(v), v))
 
 
+NAMED = dict(blue=BLUE, lightblue=BLUE, skyblue=BLUE, navy=BLUE, orange=ORANGE, green=GREEN, lightgreen=GREEN, lime=GREEN, purple=VIOLET, violet=VIOLET, pink=PINK, lightpink=PINK,
+             teal=TEAL, cyan=TEAL, lightcyan=TEAL, yellow=YELLOW, lightyellow=YELLOW, gold=YELLOW, red=RED, **dict.fromkeys("white black gray grey lightgray lightgrey none transparent".split(), 0))
+
+
+def nearest(r, g, b):
+    """Which of our colours is like this one? Only its hue counts, and only the first digit of each part, from 0 to 15."""
+    low, high = min(r, g, b), max(r, g, b)
+    if high == low:
+        return 0
+    if high - low <= 2:  # a pale one, or a very dark one, where one digit isn't enough to tell. So take what people mostly use
+        if r == b > g:
+            return VIOLET
+        if g == b > r:
+            return BLUE
+        if r == g > b:
+            return ORANGE if high - low == 1 else YELLOW
+    hue = colorsys.rgb_to_hsv(r / 15, g / 15, b / 15)[0]
+    ours = [colorsys.rgb_to_hsv(*(int(x[i:i + 2], 16) / 255 for i in (1, 3, 5)))[0] for x in COLOURS]
+    return 1 + min(range(len(ours)), key=lambda i: min(abs(ours[i] - hue), 1 - abs(ours[i] - hue)))
+
+
 # 1. Read
 
 
 def transitions():
     """{(state, kind of character): [(kinds of the next characters, next state), ...]}"""
     table = {}
-    kinds = "ID SP LB RB LP RP LC RC PI DA EQ DO GT LT SC AM CO QU SL TI AT OT K0 K1 K2 K3".split()
+    kinds = "ID SP LB RB LP RP LC RC PI DA EQ DO GT LT SC AM CO QU SL TI AT OT K0 K1 K2 K3 K4 K5 K6".split()
 
     def go(state, special, default):
         special = dict(special)
-        for k in ("K0", "K1", "K2", "K3"):  # a keyword is only one where a node could start
+        for k in ("K0", "K1", "K2", "K3", "K4", "K5", "K6"):  # a keyword is only one where a node could start
             special.setdefault(k, special.get("ID", default))
         for kind in kinds:
             to = special.get(kind, default)
@@ -139,7 +164,7 @@ def transitions():
     # points to so far, I is one that belongs to an arrow. After it, and after spaces, comes n or N, and after an & in
     # a list a or A. In t a name has to follow. The pass called links turns the small ones into big ones where
     # there's a bracket or an arrow behind them, and the rest is no name.
-    outside = dict(ID="i", DA="w1", EQ="w1", LT="w0", PI="p", CO="k1", K0="n0", K1="n1", K2="n2", K3="s0")
+    outside = dict(ID="i", DA="w1", EQ="w1", LT="w0", PI="p", CO="k1", K0="n0", K1="n1", K2="n2", K3="s0", K4="c4", K5="c5", K6="c6")
     go("o", outside, "o")
     go("n", {**outside, "SP": "n", "AM": "a"}, "o")
     go("N", {**outside, "SP": "N", "AM": "A"}, "o")
@@ -148,7 +173,19 @@ def transitions():
     go("t", {**outside, "ID": "I", "SP": "t"}, "o")
     go("k1", {**outside, "CO": "k2"}, "o")
     go("k2", {**outside, "CO": "k"}, "o")
-    go("k", {**outside, "ID": "k", "SP": "N"}, "o")          # :::class
+    go("k", {**outside, "ID": "cu", "SP": "N"}, "o")         # :::class
+    dashed = lambda state: [(("ID",), state), ((), "w1")]  # noqa
+    go("cu", {**outside, "ID": "cu", "SP": "N", "DA": dashed("cu"), "AM": "A"}, "o")
+    # Colours. ns, nt: a node in a list after style or class. cd: the name of a class after classDef. cu, cv: the same after ::: or class.
+    # sb, sa: the space in front of the fill and so on, and all of that.
+    for n, name, after in (("4", "ns", "sb"), ("5", "cd", "sb"), ("6", "nt", "e6")):
+        go(f"c{n}", {"ID": f"c{n}", "SP": f"d{n}"}, "o")
+        go(f"d{n}", {"SP": f"d{n}", "ID": name}, "o")
+        go(name, {"ID": name, "DA": [(("ID",), name), ((), "o")], "OT": f"d{n}", "SP": after}, "o")
+    go("e6", dict(SP="e6", ID="cv"), "o")
+    go("cv", {**outside, "ID": "cv", "SP": "n", "DA": dashed("cv")}, "o")
+    go("sb", dict(SP="sb", SC="o"), "sa")
+    go("sa", dict(SP="o", SC="o"), "sa")
     go("c", {**outside, "RB": "c", "RP": "c", "RC": "c", "QU": "c", "SL": "c", "SP": "N", "AM": "A"}, "o")
     for name, after, listed in (("i", "n", "a"), ("I", "N", "A")):
         go(name, dict(ID=name, LB="oR", GT="oR", LP=[(("RP",), "o"), ((), "oU")], LC="oD", EQ="w1", LT="w0", AM=listed, CO="k1", PI="p", SP=after, AT=[(("LC",), "g0"), ((), "o")],
@@ -228,7 +265,7 @@ TALLER = dict(zip("RUSYXBDT", "12345678"))  # the same with more lines in them, 
 SHORTER = {tall: x for x, tall in TALLER.items()}
 ALL_SHAPES = [*SHAPES, *SHORTER]
 OPEN, INSIDE = [*[f"o{x}" for x in SHAPES], "g0"], [*[f"{kind}{x}" for kind in "lm" for x in SHAPES], "mA"]
-STATES = "o i I n N a A t w0 w1 w2 w3 y yh".split() + OPEN + INSIDE + [f"q{x}" for x in SHAPES] + "g1 qA c p pq e eq x xq f fq k k1 k2 n0 n1 n2 z2 v2 z1 v1 zq zb s0 s1 s2 s3 s4 s5 s9 ti tw tt tr tu vi vw va".split()
+STATES = "o i I n N a A t w0 w1 w2 w3 y yh".split() + OPEN + INSIDE + [f"q{x}" for x in SHAPES] + "g1 qA c p pq e eq x xq f fq k k1 k2 n0 n1 n2 z2 v2 z1 v1 zq zb s0 s1 s2 s3 s4 s5 s9 ti tw tt tr tu vi vw va c4 c5 c6 d4 d5 d6 ns nt e6 cd cu cv sb sa".split()
 ON_ARROWS = ["e", "eq", "f", "fq"]
 TITLE = ["ti", "tt", "tr", "tu", "vi", "va", "vt"]
 BREAKS = ["<br/>", "<br />", "<br>", "</br>", "<BR/>", "<BR>", "\\n"]
@@ -236,8 +273,8 @@ TAGS = [f"<{slash}{x}>" for x in ("b", "i", "u", "em", "strong", "code", "small"
 CODES = {"&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&nbsp;": " ", "#amp;": "&", "#lt;": "<", "#gt;": ">", "#quot;": '"', "&apos;": "'",
          **{f"&{name};": ch for name, ch in dict(rarr="→", larr="←", uarr="↑", darr="↓", ndash="–", mdash="—", middot="·", bull="•", hellip="…", times="×", ge="≥", le="≤", ne="≠").items()},
          **{f"{start}{ord(ch)};": ch for start in ("#", "&#") for ch in "#()[]{}|\"'"}}
-KEYWORDS = dict(subgraph=3, classDef=2, style=2, linkStyle=2, click=2, direction=1, end=0)
-KEYWORDS["class"] = 2
+KEYWORDS = dict(subgraph=3, classDef=5, style=4, linkStyle=2, click=2, direction=1, end=0)
+KEYWORDS["class"] = 6
 
 
 # 2. Names
@@ -610,13 +647,85 @@ class Mermaid:
         vm.lookup("linked", "sub [qa.i qa.I] by [qa.o qa.i];")
         # Everything after this has to walk past what's between the registers it looks at, so clear away what's been read
         jk = vm.glyph("jk", mark=True)
-        needed = {"i", "p", "x", "j", "g", "lo", "um", "tx", "tw", "vw", *TITLE, *ON_ARROWS, *INSIDE}
+        self.fills()
+        needed = {"ns", "nt", "cd", "cu", "cv", "i", "p", "x", "j", "g", "lo", "um", "tx", "tw", "vw", *TITLE, *ON_ARROWS, *INSIDE}
         done = [qa[x] for x in qa.states if x not in needed]
         vm.lookup("to_junk", f"sub {c(done)} by {jk};", run=False)
         vm.lookup("junk", f"sub {c([*self.typed, self.hid])}' lookup hide {c(done)}' lookup to_junk;", see=qa.set, letters=True)
         vm.lookup("sweep", [f"sub {x} {jk} by {x};" for x in (self.hid, *self.dirs.set)])
         for i in (1, 2):
             vm.lookup(f"sweep{i}", [f"sub {' '.join([self.hid] * n)} by {self.hid};" for n in (9, 6, 5, 4, 3, 2)])
+
+    def fills(self):
+        """fv.3: here's a fill that looks like colour 3. fc.3 is the same, but in front of everything a style or a classDef says. fc.u: it doesn't say any."""
+        vm = self.vm
+        C = range(len(COLOURS) + 1)
+        self.fc, self.fv = vm.reg("fc", C), vm.reg("fv", C)
+        vm.lookup("mk_fc", "sub qa.sb by qa.sb fc.u;", run=False)
+        vm.lookup("fill_ahead", "sub qa.sb' lookup mk_fc qa.sa;", see=["qa.sb", "qa.sa"])
+        digits = [c({vm.g(f"{v:x}"), vm.g(f"{v:X}")}) for v in range(16)]
+        any_digit = c(x for d in digits for x in d.strip("[]").split())
+        spelled = lambda word: " ".join(f"{x} qa.sa" for x in vm.gs(word))  # noqa
+        # Number the digits, find out whether there are three or six, and look at the first one for each part
+        at, parts = [f"fv.at{i}" for i in range(1, 7)], [f"fv.{x}" for x in "RGB"]
+        value = {(x, v): f"{x}{v}" for x in parts for v in range(16)}
+        table = {}  # {what the last part makes of it: [the first two]}
+        for r in range(16):
+            for g in range(16):
+                table.setdefault(tuple(nearest(r, g, b) for b in range(16)), []).append((r, g))
+        rows = [f"fv.r{i}" for i in range(len(table))]
+        self.regs([*at, *parts, *value.values(), *rows])
+        vm.lookup("fill_named", [f"sub {spelled('ill:')} {spelled(name)[:-6]} qa.sa' by fv.{x};" for name, x in sorted(NAMED.items(), key=lambda t: -len(t[0]))], see=["qa.sa"], letters=True)
+        vm.lookup("fill_digits", [f"sub {spelled('ill:#')} {any_digit} qa.sa' by {at[0]};", *[f"sub {x} {any_digit} qa.sa' by {y};" for x, y in zip(at, at[1:])]], see=["qa.sa", *at], letters=True)
+        for name, some in (("short", at[:3]), ("long", at[::2])):
+            for x, y in zip(some, parts):
+                vm.lookup(f"fill_{name}_{y[-1]}", f"sub {x} by {y};", run=False)
+        call = lambda name, x, y: f"{x}' lookup fill_{name}_{y}"  # noqa
+        vm.lookup("fill_long", [f"sub {call('long', at[0], 'R')} {at[1]}' {call('long', at[2], 'G')} {at[3]}' {call('long', at[4], 'B')} {at[5]}';", f"ignore sub {at[0]}' {at[1]} {at[2]} {at[3]};",
+                                f"sub {call('short', at[0], 'R')} {call('short', at[1], 'G')} {call('short', at[2], 'B')};"], see=at)
+        vm.lookup("fill_values", [f"sub {digits[v]} {x}' by {value[x, v]};" for x in parts for v in range(16)], see=parts, letters=True)
+        vm.lookup("fill_first", [f"sub {value[parts[0], r]} {value[parts[1], g]}' by {row};" for row, firsts in zip(rows, table.values()) for r, g in firsts], see=[*value.values()])
+        vm.lookup("fill_last", [f"sub {row} {c(value[parts[2], b] for b in range(16) if colours[b] == x)}' by {self.fv[x]};" for row, colours in zip(rows, table) for x in dict.fromkeys(colours)], see=[*rows, *value.values()])
+        vm.lookup("fill_done", [*[f"sub {x} by qa.sa {x};" for x in self.fv.set], f"sub {c([*at, *parts, *value.values(), *rows])} by qa.sa;"])
+        vm.lookup("fill_back", [f"rsub fc.u' {self.fv[x]} by {self.fc[x]};" for x in C], see=[*self.fc.all, *self.fv.set])
+
+    def classes(self):
+        """What colour do the nodes in a style, a class or in front of ::: get? nc.u: not known yet. The names of classes are compared with each classDef
+        in turn, a bit like in unify, but as it can be before them or after them, it's done in both directions."""
+        vm, E = self.vm, self.E
+        cd, nc, cm, fc, C = self.cd, self.nc, self.cm, self.fc, range(len(COLOURS) + 1)
+        vm.lookup("styled", "sub gr.u' nc.u by jk;", see=["gr.u", "nc.u"])  # it isn't in a subgraph because of that
+        vm.lookup("def_colour", [f"rsub cd.u' [{fc[x]} {cd[x]}] by {cd[x]};" for x in C], see=[*cd.all, *fc.all])
+        A, B, C_ = (self.hashes[x][""] for x in "ABC")
+        a, b, e = (E[x][""] for x in "ABC")
+        name = c([*cd.all, "cu.u"])
+        turn = lambda x, y: (f"[{' '.join(x)}]", f"[{' '.join(y)}]")  # noqa
+        vm.lookup("class_names", ["sub {}' {} {} {} by {};".format(turn(A, a)[0], c(B), c(C_), name, turn(A, a)[1]), "sub {}' {} {} by {};".format(turn(B, b)[0], c(C_), name, turn(B, b)[1]),
+                                  "sub {}' {} by {};".format(turn(C_, e)[0], name, turn(C_, e)[1])], see=[*A, *B, *C_, *cd.all, "cu.u", "id.u", "id.l"])
+        whole = {x: [g for gs in E[x].values() for g in gs] for x in "ABC"}
+        for j in range(CLASSES):
+            vm.lookup(f"def{j}", [f"ignore sub {c([*cd.set, *cm.set])} {c(cd.set)}';", "sub {}' by {};".format(*turn(cd.set, cm.set))], see=[*cd.set, *cm.set])
+            every = [*whole["A"], *whole["B"], *whole["C"], *cd.all, *cm.set, "cu.u", "cu.on"]
+            vm.lookup(f"def_key{j}", ["sub {}' {} {} {} by {};".format(turn(a, 0 or a)[0], c(b), c(e), c(cm.set), turn(a, E["A"]["k"])[1]), "sub {}' {} {} by {};".format(turn(b, b)[0], c(e), c(cm.set), turn(b, E["B"]["k"])[1]),
+                                      "sub {}' {} by {};".format(turn(e, e)[0], c(cm.set), turn(e, E["C"]["k"])[1])], see=every)
+            for before, x in ((None, "A"), ("A", "B"), ("B", "C")):
+                live, key, hit, miss = E[x][""], E[x]["k"], E[x]["h"], E[x]["t" if x == "A" else ""]
+                if before:
+                    vm.lookup(f"def_next{x}{j}", "sub {} {}' by {};".format(c(E[before]["h"]), *turn(live, E[x]["c"])), see=[*whole[before], *whole[x]])
+                    live = E[x]["c"]
+                vm.lookup(f"def_test{x}{j}_b", [*[f"rsub {live[v]}' {key[v]} by {hit[v]};" for v in range(MOD)], "rsub {}' {} by {};".format(turn(live, live)[0], c(key), turn(live, miss)[1])], see=[*live, *key])
+                vm.lookup(f"def_test{x}{j}", [*[f"sub {key[v]} {live[v]}' by {hit[v]};" for v in range(MOD)], "sub {} {}' by {};".format(c(key), *turn(live, miss))], see=[*live, *key])
+            vm.lookup(f"def_hit{j}", f"sub {c(E['C']['h'])} cu.u' by cu.on;", see=[*whole["C"], *cd.all, *cm.set, "cu.u"])
+            vm.lookup(f"def_use{j}_b", [f"rsub cu.on' {cm[x]} by {nc[x]};" for x in C], see=["cu.on", *cm.set])
+            vm.lookup(f"def_use{j}", [f"sub {cm[x]} cu.on' by {nc[x]};" for x in C], see=["cu.on", *cm.set])
+            back = {y: z for x in "ABC" for kind in ("t", "h") for y, z in zip(E[x].get(kind, []), E[x][""])} | {y: "jk" for x in "ABC" for y in E[x]["k"]} | dict.fromkeys(cm.set, "jk")
+            vm.lookup(f"def_done{j}", "sub {} by {};".format(*turn(back, back.values())))
+        vm.lookup("node_colour", [f"rsub nc.u' [{fc[x]} {nc[x]}] by {nc[x]};" for x in C], see=[*nc.all, *fc.all, "cu.u"])
+        names = c(qa for qa in ("qa.ns", "qa.nt", "qa.cd", "qa.cu", "qa.cv"))
+        vm.lookup("class_junk", f"sub {c(self.typed)}' lookup hide {names}' lookup to_junk;", see=self.qa.set, letters=True)
+        vm.lookup("class_done", f"sub {c([*a, *b, *e, *cd.all, 'cu.u', 'nc.u', *fc.all, *self.fv.set])} by jk;")
+        vm.lookup("class_sweep", [f"sub {self.hid} {' '.join(['jk'] * n)} by {self.hid};" for n in (12, 8, 4, 3, 2, 1)])
+        vm.lookup("class_sweep2", [f"sub {' '.join([self.hid] * n)} by {self.hid};" for n in (12, 9, 6, 4, 3, 2)])
 
     def nest(self):
         """Where subgraphs start and end. so.2.3: here starts number 3, inside another one. si.1.2: something has ended, and now
@@ -660,7 +769,13 @@ class Mermaid:
         # 3d: where node 3 comes first. 3l: a word on its own in a subgraph that is node 3. l: one that may be a node. w, lw: there are subgraphs
         self.id = vm.reg("id", ["me", *range(NODES), *[f"{k}d" for k in range(NODES)], "l", *[f"{k}l" for k in range(NODES)], "w", "lw", "no", *[f"{k}{x}" for x in ("h", "dh", "t") for k in range(NODES)], "mt"])
         lone = ["qa.lo", "qa.ti", "qa.tx"]
-        named = ["qa.i", *lone]
+        styled, defined, used = ["qa.ns", "qa.nt"], ["qa.cd"], ["qa.cu", "qa.cv"]
+        named = ["qa.i", *lone, *styled, *defined, *used]
+        colours = range(len(COLOURS) + 1)
+        self.cd, self.nc, self.cm = vm.reg("cd", colours), vm.reg("nc", colours), vm.reg("cm", colours)
+        self.regs(["cu.u", "cu.on"])
+        self.E = {x: {kind: [f"e{x}.{v}{kind}" for v in range(MOD)] for kind in ["", *("thk" if x == "A" else "chk")]} for x in "ABC"}
+        self.regs([g for sets in self.E.values() for gs in sets.values() for g in gs])
         tables = [{v: [i for ch, i in zip(IDCHARS, ids) if t[ch] == v] for v in range(MOD)} for t in hash_tables()]
         live = {x: self.hashes[x][""] for x in "ABC"}
         for number, x in enumerate("ABC"):
@@ -671,7 +786,10 @@ class Mermaid:
                 vm.lookup("chars", [f"sub {xs} {c(named)}' lookup add_h{v};" for v, xs in letters.items()], see=named, letters=True)
                 vm.lookup("mk_name", [f"sub {y} by {y} A.u B.u C.u id.u;" for y in h.set], run=False)
                 vm.lookup("mk_lone", [f"sub {y} by {y} A.u B.u C.u id.l;" for y in h.set], run=False)
-                vm.lookup("name_ends", [f"ignore sub {c(h.set)}' {anything} {c(named)};", f"sub {c(lone)} {c(h.set)}' lookup mk_lone;", f"sub {c(h.set)}' lookup mk_name;"],
+                for what, more in (("styled", "id.l nc.u"), ("defined", "cd.u"), ("used", "cu.u")):
+                    vm.lookup(f"mk_{what}", [f"sub {y} by {y} A.u B.u C.u {more};" for y in h.set], run=False)
+                vm.lookup("name_ends", [f"ignore sub {c(h.set)}' {anything} {c(named)};", f"sub {c(lone)} {c(h.set)}' lookup mk_lone;",
+                                         *[f"sub {c(some)} {c(h.set)}' lookup mk_{what};" for what, some in (("styled", styled), ("defined", defined), ("used", used))], f"sub {c(h.set)}' lookup mk_name;"],
                           see=[*h.set, *qa.set], letters=True)
             else:
                 vm.lookup(f"spell{x}", [f"sub {xs} {c(named)} {c(h.set)}' by h.{v};" for v, xs in letters.items()], see=[*named, *h.set], letters=True)
@@ -684,10 +802,11 @@ class Mermaid:
         # gr.2: this is in the second subgraph
         groups, sg = range(GROUPS + 1), self.sg
         self.regs([f"gr.{g}" for g in ("u", *groups)])
-        seen = c([*sg.values(), "id.w", "id.lw"])
-        vm.lookup("groups_ahead", f"rsub [id.u id.l]' {seen} by [id.w id.lw];", see=["id.u", "id.l", "id.w", "id.lw", *sg.values()])
-        vm.lookup("groups_before", f"sub {seen} [id.u id.l]' by [id.w id.lw];", see=["id.u", "id.l", "id.w", "id.lw", *sg.values()])
+        seen = c([*sg.values(), "id.w", "id.lw", "nc.u", "cu.u"])
+        vm.lookup("groups_ahead", f"rsub [id.u id.l]' {seen} by [id.w id.lw];", see=["id.u", "id.l", "id.w", "id.lw", "nc.u", "cu.u", *sg.values()])
+        vm.lookup("groups_before", f"sub {seen} [id.u id.l]' by [id.w id.lw];", see=["id.u", "id.l", "id.w", "id.lw", "nc.u", "cu.u", *sg.values()])
         vm.lookup("mk_gr", ["sub id.w by id.u gr.u;", "sub id.lw by id.l gr.u;"])
+        self.classes()
         inner = {g: c(["gr.%d" % g, *(name for (_, x), name in sg.items() if (x[-1] if x else 0) == g)]) for g in groups}
         vm.lookup("in_group", [*[f"sub {inner[g]} gr.u' by gr.{g};" for g in groups], "sub gr.u' by gr.0;"], see=[*(f"gr.{g}" for g in ("u", *groups)), *sg.values()])
 
@@ -750,8 +869,7 @@ class Mermaid:
         # to. The title goes into a box, as if this was a node with a label, so then this is where the node comes first.
         found = {f"id.{k}{d}": f"id.{k}{d}h" for k in range(NODES) for d in ("", "d")}
         named = c(found)
-        E = {x: {kind: [f"e{x}.{v}{kind}" for v in range(MOD)] for kind in ["", *("thk" if x == "A" else "chk")]} for x in "ABC"}
-        self.regs([g for sets in E.values() for gs in sets.values() for g in gs])
+        E = self.E
         plain = {x: [E[x][""][int(re.match(r"\w\.(\d+)", g)[1])] for g in whole[x]] for x in "ABC"}
         awake = lambda x: f"[{' '.join(whole[x])}]' {{}} by [{' '.join(plain[x])}];"  # noqa
         before = c(["id.l", *(g for x in "ABC" for g in E[x][""])])
@@ -789,6 +907,15 @@ class Mermaid:
             mine = [gk[k, g] for g in G]
             vm.lookup(f"home{k}", [f"ignore sub {c([mine[0], *START])} {c(mine)}';", *[f"sub {x} {c(mine)}' by {x};" for x in mine[1:]]], see=[*mine, *START])
             vm.lookup(f"home{k}_b", [f"rsub {mine[0]}' {c([mine[0], END])} by {mine[0]};", *[f"rsub {mine[0]}' {x} by {x};" for x in mine[1:]]], see=[*mine, END])
+        # sk.3.2: its colour is number 2, whatever subgraph it's in
+        colours = range(len(COLOURS) + 1)
+        self.sk = sk = {(k, x): f"sk.{k}.{x}" for k in N for x in colours}
+        self.regs(sk.values())
+        vm.lookup("painted", [f"sub [id.{k} id.{k}d id.{k}l id.{k}t] {self.nc[x]}' by {sk[k, x]};" for k in N for x in colours], see=[*self.id.all, *self.nc.set], flat=True)
+        for k in N:
+            mine, new = [gk[k, g] for g in G], [sk[k, x] for x in colours]
+            vm.lookup(f"paint{k}", [f"ignore sub {c([*mine, *START])} {c(mine)}';", *[f"sub {x} {c(mine)}' by {x};" for x in new]], see=[*mine, *new, *START])
+            vm.lookup(f"paint{k}_b", ["rsub [{0}]' {1} by [{0}];".format(" ".join(mine), c([*mine, END])), *[f"rsub {c(mine)}' {x} by {x};" for x in new]], see=[*mine, *new, END])
         lone = ["id.l", "id.no", *(f"id.{k}l" for k in N)]
         # The title of a subgraph that an arrow goes to is the label of a box
         plain = c(f"id.{k}{d}" for k in N for d in ("", "d"))
@@ -800,7 +927,7 @@ class Mermaid:
         words = ["qa.ti", "qa.tw", "qa.vi", "qa.vw", "qa.va"]
         vm.lookup("more_title", [f"sub {c(words)} {c(self.typed)} qa.uv' by qa.vi;", f"sub qa.vi {c(self.typed)} qa.um' by qa.vw;"], see=[*words, "qa.lo", "qa.um", "qa.uv"], letters=True)
         vm.lookup("title_spaces", f"sub [qa.tw qa.vw]' {c(self.typed)} [qa.vi qa.va qa.ti] by qa.vt;", see=[*words, "qa.lo", "qa.um", "qa.uv"], letters=True)
-        vm.lookup("lone_done", f"sub {c([*lone, *(f'gr.{g}' for g in G)])} by jk;")
+        vm.lookup("lone_done", f"sub {c([*lone, *self.nc.set, *(f'gr.{g}' for g in G)])} by jk;")
 
     def ranks(self):
         """n.3.2 is node 3, in rank 2. Going through the nodes in the order they were written settles every arrow
@@ -1560,7 +1687,7 @@ class Mermaid:
         for name in dict.fromkeys(boxes.values()):  # the same in the colour of a subgraph
             for g in G:
                 vm.anchors[vm.glyph(f"{name}.t{g}", paint=[(part, f"{kind}{g}") for (part, _), kind in zip(vm.layers[name], ("fill", "edge"))])] = (0, 0)
-        vm.lookup("tint", [f"sub bx' {c(self.gk[k, g] for k in N)} by bx.{g};" for g in G], see=["bx", *self.gk.values()])
+        vm.lookup("tint", [f"sub bx' {c(x[k, g] for x in (self.gk, self.sk) for k in N)} by bx.{g};" for g in G], see=["bx", *self.gk.values(), *self.sk.values()])
         bx, tinted = c(["bx", *(f"bx.{g}" for g in G)]), lambda name: c([name, *(f"{name}.t{g}" for g in G)])  # noqa
         vm.lookup("box", [*[f"sub {bx}' sp.{x} bw.{b} by {tinted(name)};" for (x, b), name in boxes.items()],
                           *[f"sub {bx}' sp.u bw.{b} by {tinted(name)};" for (x, b), name in boxes.items() if x == "R"]], see=["bx", *(f"bx.{g}" for g in G), *sp.all, *bw.all])

@@ -47,7 +47,7 @@ int main (int argc, char **argv)
     {
       std::vector<std::pair<long, int>> top; for (auto &c : s.cost) top.push_back ({c.second, c.first});
       std::sort (top.rbegin (), top.rend ());
-      for (size_t i = 0; i < top.size () && i < 400; i++) if (top[i].first > 0) printf ("  %d %ld\n", top[i].second, top[i].first);
+      for (size_t i = 0; i < top.size (); i++) if (top[i].first > 0) printf ("  %d %ld\n", top[i].second, top[i].first);
     }
     if (glyphs)
     {

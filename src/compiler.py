@@ -30,6 +30,7 @@ number of rules that matters but how many of them look before one fits. Two ways
 import itertools
 import re
 import struct
+from collections import Counter
 from types import SimpleNamespace
 
 from fontTools.otlLib.builder import buildCoverage, buildSingleSubstSubtable, buildMultipleSubstSubtable, buildLigatureSubstSubtable
@@ -423,7 +424,8 @@ def pack(font, lookups, features):
             wrap.ExtSubTable.compile(writer, font)
             numbers.append(blobs.setdefault((wrap.ExtSubTable.LookupType, writer.getAllData()), len(blobs)))
         wanted.append((look.LookupFlag, getattr(look, "MarkFilteringSet", None), tuple(numbers)))
-    different = list(dict.fromkeys(wanted))
+    uses = Counter(number for *_, numbers in dict.fromkeys(wanted) for number in numbers)
+    different = sorted(dict.fromkeys(wanted), key=lambda look: any(uses[number] > 1 for number in look[2]))  # the ones that share tables come last
     sizes = [6 + 2 * len(numbers) + (2 if group is not None else 0) for _, group, numbers in different]
     at = 2 + 2 * len(lookups)
     room, starts, entries, waiting = 0xFFFF - at - sum(sizes), {}, [], []
