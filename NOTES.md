@@ -1,6 +1,6 @@
 # How to write a program that runs inside a font
 
-Everything here was learned by building the fonts in this folder and measuring them in Chrome 159, Chromium 161,
+Everything here was learned by building Mermaid Sans and measuring them in Chrome 159, Chromium 161,
 Firefox 162 and Safari's WebKit 27 in December 2026.
 
 ## The machine
@@ -98,8 +98,15 @@ has become more than 128 glyphs.
 4. Measure the work limit with `tools/cost.py` on the longest text you mean to support.
 5. Look at it in all browsers, light and dark, in a paragraph and in a textarea.
 
-## Corrections, 24 December 2026
+## Learned later
 
 - Safari's limit is on the whole run: at most 128 glyphs per typed character on average. One contextual rule may not put more than 63 extra glyphs in, or Safari applies it again to its own output.
-- Collapsed white space (indents, blank lines, double spaces) ends a run in Safari. Clean the text first, as index.html does.
+- Collapsed white space (indents, blank lines, double spaces) ends a run in Safari. Clean the text first, as `site/index.html` does.
 - HarfBuzz walks backtrack glyphs again for every rule, but lookahead only once. Put the likely values first, and a visible glyph at each end of the text so that failed searches stop there.
+
+## Two programs in one font
+
+- The sequence program runs first and gives up its registers if the text isn't a sequence diagram. The flowchart program then leaves alone what starts with `sequenceDiagram`.
+- They only just fit: 65,083 of 65,535 glyphs. That's why sequence diagrams know fewer letters than flowcharts. Text with one of the others stays text.
+- `GSUB` finds its lookups with 16-bit offsets, which is too little for this many. `pack()` in `src/compiler.py` places the tables itself, and swaps that would need too many rules go through an extra glyph in between (`via.*`).
+- A box's colour is read digit by digit from `fill:#...` into registers, and the nearest of the palette is looked up from those. Every pass that paints begins with a rule for the usual case, no colour, or large diagrams reach the work limit.

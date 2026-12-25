@@ -1,4 +1,4 @@
-"""Compares Mermaid Sequence with an ordinary program that reads the same text and works out where everything has to be.
+"""Compares the sequence diagrams of Mermaid Sans with an ordinary program that reads the same text and works out where everything has to be.
 
     python tests/sequence_test.py [how many random diagrams] [seed]
     python tests/sequence_test.py diagrams.json      a list of real diagrams instead: how many are drawn as Mermaid understands them?
@@ -831,6 +831,6 @@ if __name__ == "__main__":
         most, glyphs = max(most, found[1]), max(glyphs, most_from_one(found[2]))
     for problem in wrong[:12]:
         print("WRONG", problem)
-    print(f"Mermaid Sequence: {many} random diagrams ({', '.join(f'{v} {k}' for k, v in tally.most_common())}), {len(REAL)} real and 3 long ones, {len(PROSE)} texts, "
+    print(f"Sequence diagrams: {many} random diagrams ({', '.join(f'{v} {k}' for k, v in tally.most_common())}), {len(REAL)} real and 3 long ones, {len(PROSE)} texts, "
           f"{len(typed)} keystrokes, at most {most}% of the work limit and {glyphs} glyphs for a character: {len(wrong)} wrong")
     sys.exit(bool(wrong))
