@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+build/
+tools/meter
+tools/harfbuzz/
+node_modules/
+.venv/
+.wrangler/
+.cloudflare/
+dist/
+.DS_Store
