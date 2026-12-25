@@ -9,7 +9,7 @@ It's a prototype. It reads two of Mermaid's diagram types, flowcharts and sequen
 
 ## Use it
 
-Take [`fonts/MermaidSans.woff2`](fonts/MermaidSans.woff2) (777 kB).
+Take [`fonts/MermaidSans.woff2`](fonts/MermaidSans.woff2) (803 kB).
 
 ```html
 <style>
@@ -80,6 +80,7 @@ It takes about a minute, writes `fonts/` and the two fonts in `site/`, and gives
 python tests/fuzz.py 1500 1            # random flowcharts, against an ordinary layout program
 python tests/colour_test.py 1500 1     # random fills and classes
 python tests/plain_test.py             # prose stays prose
+python tests/numbers_test.py           # glyph numbers that Chrome before 159 can handle
 sh tools/build_meter.sh                # once: downloads and builds HarfBuzz with a work counter
 python tests/sequence_test.py 4000 1   # random sequence diagrams, against an ordinary program
 ```

@@ -35,6 +35,8 @@ from fontTools.ttLib import TTFont
 
 from compiler import HOP, Compiler, Rule, busy, layout
 
+SAFE = 32768  # so many glyphs at the end have no other one 32,768 above them, see Compiler.looked_up
+
 BASE = Path(__file__).resolve().parent / "base"
 TEXT = 0xFFFF  # paint with whatever colour the text has
 ASCII = "".join(map(chr, range(0x20, 0x7F)))
@@ -256,15 +258,28 @@ class VM:
             for i in range(0, len(many), HOP):
                 self.glyph(f"via.{a}.{i // HOP}", mark=self.kind[a] == 3)
             via[a] = {b: f"via.{a}.{i // HOP}" for i, b in enumerate(many)}
-        font.setGlyphOrder(self.order)
-        self.glyf.setGlyphOrder(self.order)
-        font["maxp"].numGlyphs = len(self.order)
         for tag in ("GSUB", "GPOS", "GDEF", "kern"):
             if tag in font:
                 del font[tag]
-        maker = Compiler(font, self.kind, via)
-        for name, rules, see, letters, flat, far in lookups:
-            maker.add(name, rules, see, letters, flat, far)
+        font["maxp"].numGlyphs = len(self.order)
+
+        def compiled():
+            font.setGlyphOrder(self.order)
+            self.glyf.setGlyphOrder(self.order)
+            maker = Compiler(font, self.kind, via)
+            for name, rules, see, letters, flat, far in lookups:
+                maker.add(name, rules, see, letters, flat, far)
+            maker.finish()
+            return maker
+
+        maker = compiled()
+        if len(self.order) > SAFE:
+            looked_up = maker.looked_up()
+            self.order.sort(key=lambda g: g != ".notdef" and g in looked_up)  # the rest stays in the order it was in
+            maker = compiled()
+            exposed = [g for g in self.order[:-SAFE] if g in maker.looked_up()]
+            if exposed:
+                raise ValueError(f"{len(exposed)} glyphs, like {exposed[0]}, have a number that Chrome before 159 mixes up with another one")
         font["GSUB"] = maker.gsub(self.program)
         if self.anchors:
             font["GPOS"] = layout("GPOS", [maker.chain(self.anchors, self.chains)], {"curs": [0]})

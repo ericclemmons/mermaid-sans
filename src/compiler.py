@@ -242,6 +242,13 @@ class Compiler:
             for number, swap in self.pool[kind]:
                 self.fill(number, [make(part) for part in pieces(swap, 8000)])
 
+    def looked_up(self):
+        """The glyphs that a rule with classes starts from. HarfBuzz before 15.1, so Chrome before 159, remembers for each such
+        table whether it covers a glyph, but only by the last 15 bits of its number. What it learns about glyph 40,000 it then
+        believes about 7,232. So the ones that matter must not have a glyph 32,768 above them."""
+        tables = [wrap.ExtSubTable for look in self.lookups for wrap in look.SubTable]
+        return {g for t in tables if t.LookupType in (5, 6) and t.Format == 2 for g in t.Coverage.glyphs}
+
     def fill(self, number, tables):
         lookup = self.lookups[number]
         for table in tables:
@@ -336,7 +343,6 @@ class Compiler:
     # Whole tables
 
     def gsub(self, program, feature="ccmp"):
-        self.finish()
         return pack(self.font, self.lookups, {feature: [self.index[n] for n in program]} if program else {})
 
     def gdef(self):

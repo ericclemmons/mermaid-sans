@@ -104,6 +104,14 @@ has become more than 128 glyphs.
 - Collapsed white space (indents, blank lines, double spaces) ends a run in Safari. Clean the text first, as `site/index.html` does.
 - HarfBuzz walks backtrack glyphs again for every rule, but lookahead only once. Put the likely values first, and a visible glyph at each end of the text so that failed searches stop there.
 
+## Glyph numbers
+
+HarfBuzz before 15.1, so Chrome before 159, keeps a small cache of which glyphs a rule with classes starts from, and
+forgets the top bit of the glyph's number in it. So looking up glyph 40,000 changes the answer for glyph 7,232, and boxes
+go missing. A font with more than 32,768 glyphs has to give the ones its rules start from the last 32,768 numbers.
+`save` does that and `tests/numbers_test.py` checks it. A new `uharfbuzz` doesn't show the problem, so look at the page in
+an older Chrome too.
+
 ## Two programs in one font
 
 - The sequence program runs first and gives up its registers if the text isn't a sequence diagram. The flowchart program then leaves alone what starts with `sequenceDiagram`.
