@@ -37,6 +37,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fontvm import *  # noqa
+from sequence import Sequence
 
 NODES = 24      # different nodes
 RANKS = 12      # how deep
@@ -377,7 +378,7 @@ def every_letter():
 
 class Mermaid:
     def __init__(self, family="Mermaid Sans"):
-        self.vm = VM(family, base="sans", chars=every_letter(), about="Mermaid flowcharts, laid out by the font.", units=500, palettes=PALETTES)
+        self.vm = VM(family, base="sans", chars=every_letter(), about="Mermaid flowcharts and sequence diagrams, laid out by the font.", units=500, palettes=PALETTES)
         self.splits = []
 
     # Helpers
@@ -458,7 +459,10 @@ class Mermaid:
 
     # The program
 
-    def build(self):
+    def build(self, sequence=True):
+        if sequence:  # first, so that nothing in here ever sees the text of a sequence diagram
+            Sequence().program(self.vm)
+        others = set(self.vm.anchors)
         self.header()
         self.read()
         self.names()
@@ -479,14 +483,14 @@ class Mermaid:
         self.widths()
         self.draw_nodes()
         self.draw_labels()
-        fronts = set(self.vm.anchors)
+        fronts = set(self.vm.anchors) - others
         self.draw_arrows()
         self.room()
         # A box is never next to a letter, nor an arrow to any of those
         boxes = {x for x in fronts if x.startswith("box.")}
         letters = {x for x in fronts if x.startswith(("L.", "L_.", "E.", "E_.", "rw.", "at.", "sw.", "kt.", "kr.", "newline"))}
         labels = {x for x in fronts if x.startswith(("hw.", "hl.", "cx.", "up2", "up3"))}
-        self.vm.chains = [fronts - boxes, fronts - letters, set(self.vm.anchors) - boxes - letters - labels]
+        self.vm.chains = [fronts - boxes, fronts - letters, set(self.vm.anchors) - others - boxes - letters - labels, *([others] if others else [])]
         self.vm.lookup("splits", self.splits)
         self.vm.quiet_spaces()
         return self.vm
@@ -563,9 +567,11 @@ class Mermaid:
         self.regs([*maybe, "qb.s", "qb.pre"])  # qb.pre: --- or %% at the very start
         a, b, u = " ".join(asleep), " ".join(awake), " ".join(maybe)
         first, dashes = f"{vm.g('%')} q.o' {vm.g('%')}", f"{vm.g('-')} q.w1' {vm.g('-')} {c(q.set)} {vm.g('-')}"
+        seq, *rest = vm.gs("sequenceDiagram")  # one that couldn't be drawn isn't a flowchart either
+        no_flowchart = f"ignore sub {seq} q.i' {' '.join(f'{x} q.i' for x in rest)};"
         vm.lookup("maybe", [f"sub [{' '.join(self.dirs.set)} {b}] {anything} [{a}]' by [{b}];", f"sub qb.pre {anything} [{a}]' by qb.pre;", f"sub qb.s {first} by qb.pre;", f"sub qb.s {dashes} by qb.pre;", f"sub [qb.w2 qb.w3 qb.y] {g('>')} [q.w3 q.yh]' by [qa.w3 qa.yh];",
                             f"ignore sub [qb.o qb.n qb.c qb.N] {anything} q.i';", f"sub qb.s {anything} q.o' by qb.s;", f"sub [{u} qb.s] {anything} [{a}]' by [{u}];",
-                            f"ignore sub [{a} {b}] {anything} [q.i q.o q.w1]';", f"sub {first} by qb.pre;", f"sub {dashes} by qb.pre;", "sub [q.i q.o]' by [qb.i qb.s];"],
+                            f"ignore sub [{a} {b}] {anything} [q.i q.o q.w1]';", f"sub {first} by qb.pre;", f"sub {dashes} by qb.pre;", no_flowchart, "sub [q.i q.o]' by [qb.i qb.s];"],
                   see=[*asleep, *awake, *maybe, "qb.s", "qb.pre", *self.dirs.set], letters=True)
         see = [*asleep, *awake, *maybe, "qb.s", "qb.pre", *self.dirs.set]
         vm.lookup("wake", f"sub [{' '.join(self.dirs.set)} {b}] [{a} {u} qb.s qb.pre]' by [{b} {b} qa.o qa.o];", see=see)
@@ -1448,14 +1454,17 @@ class Mermaid:
             before, after = lambda: [x[r, "u"] for r in R[:-1]], lambda j: [x[r, j] for r in R[:-1]]  # noqa
             vm.lookup(f"own_{x[0, 'u'][:2]}", [*[f"sub [{' '.join(before())}]' hw {c(e.set)} {bs} by [{' '.join(after(j))}];" for j, bs in self.widest(lambda v: fits(v - BOX_STEP // UNIT // 2)).items()],
                                                *[f"sub [{' '.join(before())}]' hw {es} by [{' '.join(after(j))}];" for j, es in own.items()]], see=[*(g[r, "u"] for g in (gt, gl, cw) for r in R[:-1]), "gt.n", "gl.n", "hw", *e.set, *self.bq])
+        # In two steps, first where from and then where to: 48 lookups rather than 432, as a font only has room for so many
+        self.regs([f"ga.{a}.{kind}" for a in R for kind in kinds])
+        between = lambda a, b, kind: gaps(kind, max(a, b) - 1, min(a, b)) if a != b else ["gt.n", "gl.n"]  # noqa
+        for b in R:
+            vm.lookup(f"mk_ga_to{b}", [f"sub ga.{a}.{kind} by {' '.join([cw[min(a, b), 'u'], *between(a, b, kind), first(xh, a)])};" for a in R for kind in kinds], run=False)
         for a in R:
-            for b in R:
-                for kind in kinds:
-                    between = gaps(kind, max(a, b) - 1, min(a, b)) if a != b else ["gt.n", "gl.n"]
-                    vm.lookup(f"mk_ga{a}.{b}.{kind}", f"sub ga by {' '.join([cw[min(a, b), 'u'], *between, first(xh, a)])};", run=False)
+            for kind in kinds:
+                vm.lookup(f"mk_ga_from{a}.{kind}", f"sub ga by ga.{a}.{kind};", run=False)
             vm.lookup(f"mk_za{a}", f"sub za by nh {first(xh, a)} {first(xl, a)};", run=False)
         some = c(self.gg.set)
-        vm.lookup("arrow_from", [f"sub {rank[a]} {here} {some} {kinds[kind]} ga' lookup mk_ga{a}.{b}.{kind} {rank[b]};" for kind in kinds for a in R for b in R], see=["ga", *near_n, *self.gg.set], flat=True)
+        vm.lookup("arrow_from", [f"sub {rank[a]} {here} {some} {kinds[kind]} ga' lookup mk_ga_from{a}.{kind} lookup mk_ga_to{b} {rank[b]};" for kind in kinds for a in R for b in R], see=["ga", *near_n, *self.gg.set], flat=True)
         vm.lookup("arrow_from2", [f"sub {rank[a]} {here} gb' by {first(xl, a)};" for a in R], see=["gb", *near_n], flat=True)
         vm.lookup("arrow_to", [f"sub za' lookup mk_za{b} {rank[b]} {here};" for b in R], see=["za", *near_n])
         column = [min(i for i in I if BOX_MIN + b * BOX_STEP <= WIDE[i]) for b in B]
@@ -1969,8 +1978,8 @@ class Mermaid:
         return name
 
 
-def build(stem, **options):
-    vm = Mermaid(**options).build()
+def build(stem, sequence=True, **options):
+    vm = Mermaid(**options).build(sequence)
     vm.save(stem)
     return vm
 

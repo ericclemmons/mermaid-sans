@@ -29,11 +29,15 @@ number of rules that matters but how many of them look before one fits. Two ways
 
 import itertools
 import re
+import struct
+from types import SimpleNamespace
 
 from fontTools.otlLib.builder import buildCoverage, buildSingleSubstSubtable, buildMultipleSubstSubtable, buildLigatureSubstSubtable
 from fontTools.ttLib import newTable
+from fontTools.ttLib.tables.otBase import OTTableWriter
 from fontTools.ttLib.tables import otTables as ot
 
+HOP = 64  # see busy
 TOKEN = re.compile(r"\[[^\]]*\]|[A-Za-z0-9_.\-]+|'|;|\|")
 CLASSES = {}
 
@@ -100,8 +104,22 @@ class Rule:
             raise ValueError(f"a rule that does nothing: {text[:200]}")
 
 
+def busy(programs):
+    """{glyph: what it can become} for the ones that rules turn into so many different things that it's worth going by way
+    of another glyph. A lookup can only turn a glyph into one thing, so each of those would need a lookup of its own. And
+    all lookups and the list of their tables have to be in the first 128 KB of GSUB."""
+    found = {}
+    for rules in programs:
+        for r in rules:
+            if r.swap and r.swap[0] == "single" and r.marked and r.kind == "sub":
+                for a, b in r.swap[1].items():
+                    found.setdefault(a, {})[b] = None
+    return {a: list(many) for a, many in found.items() if len(many) > 1.5 * HOP}
+
+
 class Compiler:
-    def __init__(self, font, kinds):
+    def __init__(self, font, kinds, via=()):
+        self.via = dict(via)
         self.font, self.kinds = font, kinds
         self.ids = font.getReverseGlyphMap()
         self.lookups, self.index, self.names = [], {}, {}
@@ -140,9 +158,8 @@ class Compiler:
         self.names[number] = name
         return number
 
-    def add(self, name, texts, see, letters, flat=False, far=False):
+    def add(self, name, rules, see, letters, flat=False, far=False):
         """One of the program's lookups. Contexts are filled in at the end, once every lookup has a number."""
-        rules = [Rule(t) for t in texts if t.strip() not in ("", "subtable;")]
         for r in rules:
             for group in (*r.back, *r.input, *r.ahead):
                 self.check(group)
@@ -185,6 +202,13 @@ class Compiler:
         table.GlyphCount = len(order)
         return table
 
+    def steps(self, kind, swap):
+        """The numbers of the small lookups that do this swap one after the other."""
+        if kind != "single" or not any(a in self.via for a in swap):
+            return [self.swapper(kind, swap)]
+        hop = {a: self.via[a][b] if a in self.via else a for a, b in swap.items()}
+        return [self.swapper(kind, hop), self.swapper(kind, {hop[a]: b for a, b in swap.items()})]
+
     def swapper(self, kind, swap):
         """The number of a small lookup that does this swap, shared with any other that doesn't disagree."""
         for number, known in self.pool[kind]:
@@ -201,7 +225,7 @@ class Compiler:
             for r in rules:
                 calls = []
                 if r.swap:
-                    calls = [(0, self.swapper(*r.swap))]
+                    calls = [(0, n) for n in self.steps(*r.swap)]
                 for at, called in r.calls:
                     if called not in self.index:
                         raise ValueError(f"{name} uses a lookup that doesn't exist: {called}")
@@ -312,7 +336,7 @@ class Compiler:
 
     def gsub(self, program, feature="ccmp"):
         self.finish()
-        return layout("GSUB", self.lookups, {feature: [self.index[n] for n in program]} if program else {})
+        return pack(self.font, self.lookups, {feature: [self.index[n] for n in program]} if program else {})
 
     def gdef(self):
         table = newTable("GDEF")
@@ -384,6 +408,62 @@ def anchor(x, y):
     a = ot.Anchor()
     a.Format, a.XCoordinate, a.YCoordinate = 1, x, y
     return a
+
+
+def pack(font, lookups, features):
+    """GSUB in bytes. Its lookups have to start in the first 64 KB after the list of them, and each entry that says where one
+    of their tables is has to be less than 64 KB after its lookup. fontTools and HarfBuzz put all lookups first, and give up when the
+    entries take more than 64 KB. So put the entries of the first lookups right behind them, as many as there's room for."""
+    from fontTools.ttLib.tables.DefaultTable import DefaultTable
+    blobs, wanted = {}, []  # every table once, and what each lookup needs
+    for look in lookups:
+        numbers = []
+        for wrap in look.SubTable:
+            writer = OTTableWriter({"LookupType": SimpleNamespace(setValue=int)}, "GSUB")
+            wrap.ExtSubTable.compile(writer, font)
+            numbers.append(blobs.setdefault((wrap.ExtSubTable.LookupType, writer.getAllData()), len(blobs)))
+        wanted.append((look.LookupFlag, getattr(look, "MarkFilteringSet", None), tuple(numbers)))
+    different = list(dict.fromkeys(wanted))
+    sizes = [6 + 2 * len(numbers) + (2 if group is not None else 0) for _, group, numbers in different]
+    at = 2 + 2 * len(lookups)
+    room, starts, entries, waiting = 0xFFFF - at - sum(sizes), {}, [], []
+    for look, size in zip(different, sizes):
+        starts[look], at = at, at + size
+        mine = [(look, i, number) for i, number in enumerate(look[2])]
+        if not waiting and 8 * len(mine) <= room:
+            entries += [(at + 8 * i, *x) for i, x in enumerate(mine)]
+            room, at = room - 8 * len(mine), at + 8 * len(mine)
+        else:
+            waiting += mine
+    placed = {}
+    for look, i, number in waiting:  # these can be shared
+        if number not in placed or placed[number] - starts[look] > 0xFFFF:
+            placed[number], at = at, at + 8
+        entries.append((placed[number], look, i, number))
+    if max(starts.values()) > 0xFFFF or any(where - starts[look] > 0xFFFF for where, look, *_ in entries):
+        raise ValueError(f"no room for {len(different)} lookups with {len(entries)} tables")
+    where = {(look, i): place for place, look, i, _ in entries}
+    out = bytearray(at)
+    struct.pack_into(f">H{len(lookups)}H", out, 0, len(lookups), *(starts[look] for look in wanted))
+    for look in different:
+        flag, group, numbers = look
+        offsets = [where[look, i] - starts[look] for i in range(len(numbers))]
+        struct.pack_into(f">HHH{len(numbers)}H", out, starts[look], 7, flag, len(numbers), *offsets)
+        if group is not None:
+            struct.pack_into(">H", out, starts[look] + 6 + 2 * len(numbers), group)
+    begins = []
+    for kind, data in blobs:
+        begins.append(len(out))
+        out += data + bytes(-len(data) % 4)
+    kinds = [kind for kind, _ in blobs]
+    for place, *_, number in entries:
+        struct.pack_into(">HHI", out, place, 1, kinds[number], begins[number] - place)
+    head = bytearray(layout("GSUB", [], features).compile(font))  # it ends with an empty list of lookups
+    table = DefaultTable("GSUB")
+    first = len(head) + -len(head) % 4
+    struct.pack_into(">H", head, 8, first)
+    table.data = bytes(head) + bytes(first - len(head)) + bytes(out)
+    return table
 
 
 def layout(tag, lookups, features):

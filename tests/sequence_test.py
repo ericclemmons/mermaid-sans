@@ -21,7 +21,7 @@ import uharfbuzz as hb
 from fontTools.ttLib import TTFont
 
 HERE = Path(__file__).resolve().parent.parent
-FONT = HERE / "fonts" / "MermaidSequence.ttf"
+FONT = HERE / "fonts" / "MermaidSans.ttf"
 PARTICIPANTS, LEVELS = 10, 4
 
 # 1. Read. The line breaks are gone, so the reader has to guess where a statement starts, in the same way as the font.
@@ -699,8 +699,6 @@ PROSE = ["This is an ordinary sentence with a few words in it.",
          "A sequenceDiagram A->>B: hello isn't one if it's in the middle of a sentence.",
          "sequenceDiagrams A->>B: hello",
          "In Mermaid, loop, alt and end are keywords, and A->>B: hi is a message; so is B-->>A: hello.",
-         "graph TD; A[Start] --> B{Is it?}; B -->|Yes| C[OK]",
-         "flowchart LR A --> B --> C participant A as Alice note over A: x",
          "sequenceDiagram: see the documentation", "sequencediagram A->>B: hello", "x sequenceDiagram A->>B: hello"]
 
 

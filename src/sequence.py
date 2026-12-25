@@ -38,6 +38,7 @@ from fontvm import *  # noqa
 
 PARTS = 10       # different participants
 LEVELS = 4       # sections inside sections
+LETTERS = ASCII + EXTRA + "".join(map(chr, range(0x100, 0x180)))  # every letter costs 14 glyphs, so rarer ones aren't drawn
 NUMBERS = 51     # as many messages fit under each other, and they can be numbered
 MOD = 31         # names are hashed three times, modulo this
 MULTIPLIERS = (3, 11, 17)
@@ -207,7 +208,8 @@ class Sequence:
         """Letters are kept apart by what they are. o: as typed. d: in a word before a colon. l: in one before a comma. s: in the word before an
         arrow. w: in a word before a statement. e: in the last word. n: in a name. E: shows, on a message or a note. P: shows, in a box."""
         vm, g = self.vm, self.vm.g
-        typed = self.typed = vm.letters
+        typed = self.typed = [x for x in vm.letters if x in {vm.cmap.get(ch) for ch in LETTERS}]
+        rare = [x for x in vm.letters if x not in typed]
         blank, solid = c(sorted(vm.blanks)), c(x for x in typed if x not in vm.blanks)
         self.regs(["q_on"])
         first, *rest = vm.gs("sequenceDiagram")
@@ -222,6 +224,11 @@ class Sequence:
         self.idchars = [x for x in self.solid if x not in vm.gs(":;,<>+")]
         a, b = self.turn(typed, [o["space" if x in vm.blanks else x] for x in typed])
         vm.lookup("q_take", f"sub {c(['q_on', *o.values()])} {a}' by {b};", see=["q_on"], letters=True)
+        if rare:  # one of those anywhere, and everything goes back to what was typed
+            back = {v: k for k, v in o.items() if k in typed}
+            vm.lookup("q_rare", f"rsub [{' '.join(back)}]' {c(vm.letters)} by [{' '.join(back.values())}];", see=["q_on"], letters=True)
+            vm.lookup("q_rare_head", f"sub q_on by {' '.join([first, *rest])};", run=False)
+            vm.lookup("q_not", f"sub q_on' lookup q_rare_head {c(vm.letters)};", see=["q_on"], letters=True)
 
     def spell(self, text):
         """Our own letters for a word, as they were typed."""

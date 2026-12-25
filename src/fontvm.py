@@ -33,7 +33,7 @@ from fontTools.pens.transformPen import TransformPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont
 
-from compiler import Compiler, layout
+from compiler import HOP, Compiler, Rule, busy, layout
 
 BASE = Path(__file__).resolve().parent / "base"
 TEXT = 0xFFFF  # paint with whatever colour the text has
@@ -249,21 +249,28 @@ class VM:
         stem = Path(stem)
         stem.parent.mkdir(parents=True, exist_ok=True)
         font = self.font
+        lookups = [(name, [Rule(t) for t in rules if t.strip() not in ("", "subtable;")], see, letters, flat, far) for name, rules, see, letters, flat, far in self.lookups]
+        # A swap into one of a thousand glyphs would need a thousand lookups. Two steps, by way of another glyph, need sixty.
+        via = {}
+        for a, many in busy(rules for _, rules, *_ in lookups).items():
+            for i in range(0, len(many), HOP):
+                self.glyph(f"via.{a}.{i // HOP}", mark=self.kind[a] == 3)
+            via[a] = {b: f"via.{a}.{i // HOP}" for i, b in enumerate(many)}
         font.setGlyphOrder(self.order)
         self.glyf.setGlyphOrder(self.order)
         font["maxp"].numGlyphs = len(self.order)
         for tag in ("GSUB", "GPOS", "GDEF", "kern"):
             if tag in font:
                 del font[tag]
-        maker = Compiler(font, self.kind)
-        for name, rules, see, letters, flat, far in self.lookups:
+        maker = Compiler(font, self.kind, via)
+        for name, rules, see, letters, flat, far in lookups:
             maker.add(name, rules, see, letters, flat, far)
         font["GSUB"] = maker.gsub(self.program)
         if self.anchors:
             font["GPOS"] = layout("GPOS", [maker.chain(self.anchors, self.chains)], {"curs": [0]})
         font["GDEF"] = maker.gdef()
         self.names = maker.names
-        self.subtables = sum(len(look.SubTable) for look in font["GSUB"].table.LookupList.Lookup)
+        self.subtables = sum(len(look.SubTable) for look in maker.lookups)
         if self.subtables >= 16384:  # browsers would throw all of them away
             raise ValueError(f"{self.subtables} subtables, and 16383 is the most a browser takes")
         notes = stem.parent.parent / "build" / f"{stem.name}.json"  # what the passes are called, for the tools
@@ -296,7 +303,7 @@ class VM:
         table = self.font["name"]
         table.names = []
         names = {
-            0: "Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font). Smart rules 2026.",
+            0: "Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font). Changes copyright 2026 the Mermaid Sans authors.",
             1: self.family, 2: "Regular", 3: f"1.000;{ps}-Regular", 4: self.family, 5: "Version 1.000",
             6: f"{ps}-Regular", 10: self.about,
             13: "This Font Software is licensed under the SIL Open Font License, Version 1.1.",
